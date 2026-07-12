@@ -4,7 +4,7 @@ from pathlib import Path
 
 from src.infrastructure.window_monitor import ProcessDPIAwareness, PyGetWindowMonitor
 from src.infrastructure.screen_provider import PillowScreenProvider
-from src.infrastructure.hid_controller import PyAutoGuiMouseController
+from src.infrastructure.hid_controller import HumanizedHIDController
 from src.infrastructure.template_matcher import (
     OpenCVTemplateMatcher,
     OpenCVBlobWaypointLocator,
@@ -63,7 +63,7 @@ def build_orchestrator(target_getter, status_updater) -> MacroOrchestratorUseCas
     cavebot_scanner = CavebotScannerUseCase(screen_provider, waypoint_matcher)
 
     window_monitor = PyGetWindowMonitor()
-    hid_controller = PyAutoGuiMouseController()
+    hid_controller = HumanizedHIDController()
     config_repo = JsonConfigRepository(str(config_path))
 
     return MacroOrchestratorUseCase(
@@ -80,12 +80,13 @@ def build_orchestrator(target_getter, status_updater) -> MacroOrchestratorUseCas
 
 
 def main() -> None:
-    """Ponto de entrada do runtime da aplicação com injeção de assets."""
+    """
+    Ponto de entrada do runtime da aplicação com injeção de assets.
+    Resolve caminhos relativos ao binário para compatibilidade entre ambiente de desenvolvimento e produção.
+    """
     ProcessDPIAwareness.enable()
     window_monitor = PyGetWindowMonitor()
 
-    # Esta linha garante que o caminho da imagem seja relativo ao binário,
-    # funcionando tanto em ambiente de desenvolvimento quanto em .exe
     logo_path = get_resource_path() / "assets" / "logo.png"
 
     app = AppUI(

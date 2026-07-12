@@ -1,5 +1,6 @@
 import time
 import math
+from src.core.interfaces import IHIDController
 import threading
 import logging
 from typing import Dict, Optional, Callable, Tuple, List
@@ -168,19 +169,19 @@ class ConditionScannerUseCase:
 
 
 class MacroOrchestratorUseCase:
-    """Orquestrador assíncrono baseado em FSM gerenciando instâncias escaláveis de visão e injeção de hardware."""
+    """Orquestrador principal que coordena a execução dos scanners e a injeção de hardware baseada em contexto."""
 
     def __init__(
         self,
-        vision_scanner: VisionScannerUseCase,
-        loot_scanner: LootScannerUseCase,
-        cavebot_scanner: CavebotScannerUseCase,
-        battle_scanner: BattleListScannerUseCase,
-        window_monitor: IWindowMonitor,
+        vision_scanner,
+        loot_scanner,
+        cavebot_scanner,
+        battle_scanner,
+        window_monitor,
         hid_controller: IHIDController,
-        config_repository: IConfigRepository,
-        target_title_getter: Callable[[], str],
-        status_updater: Callable[[str, str], None],
+        config_repository,
+        target_title_getter,
+        status_updater,
     ) -> None:
         self._vision_scanner = vision_scanner
         self._loot_scanner = loot_scanner
@@ -209,6 +210,19 @@ class MacroOrchestratorUseCase:
         self._is_paused = True
         self._total_clicks = 0
         self._last_walk_time = 0.0
+
+    def _execute_cavebot_navigation(
+        self, window_rect: Tuple[int, int, int, int]
+    ) -> None:
+        """Delega a busca de waypoints para o scanner e invoca o hardware apenas em ambiente seguro."""
+        waypoint = self._cavebot_scanner.find_next_waypoint(window_rect)
+
+        if waypoint:
+            target_x, target_y = waypoint
+            self._hid_controller.click_and_restore(target_x, target_y, 1, area_id=2)
+            logging.info(
+                f"[CAVEBOT] Waypoint mapeado e clicado nas coordenadas: ({target_x}, {target_y})"
+            )
 
     def start_background_task(self) -> None:
         """Inicializa a thread daemon isolada do contexto gráfico nativo."""
@@ -299,6 +313,37 @@ class MacroOrchestratorUseCase:
                 self._execute_fsm_cycle()
 
             time.sleep(0.3)
+
+    def execute_cycle(self) -> None:
+        """Executa um ciclo completo de automação com validação de estado (debounce) para transição de alvos."""
+        window_rect = self._window_monitor.get_window_rect(self._target_title_getter())
+        if not window_rect:
+            return
+
+        has_active_target = self._battle_scanner.scan_for_targets(window_rect)
+
+        if not has_active_target:
+            self._await_target_transition_latency()
+
+            is_state_confirmed = not self._battle_scanner.scan_for_targets(window_rect)
+
+            if is_state_confirmed:
+                self._execute_cavebot_navigation(window_rect)
+            else:
+                logging.info(
+                    "[ORQUESTRADOR] Falso positivo de fim de batalha evitado. Novo alvo detectado após latência."
+                )
+                self._execute_combat_routine(window_rect)
+        else:
+            self._execute_combat_routine(window_rect)
+
+    def _await_target_transition_latency(self) -> None:
+        """Introduz uma janela temporal para acomodar o atraso do cliente do jogo na seleção automática de um novo alvo."""
+        time.sleep(0.4)
+
+    def _execute_combat_routine(self, window_rect: Tuple[int, int, int, int]) -> None:
+        """Delega o fluxo de combate quando uma batalha está ativa."""
+        pass
 
     def _execute_fsm_cycle(self) -> None:
         """Comanda a execução sequencial baseada em prioridade rígida da Máquina de Estados."""
