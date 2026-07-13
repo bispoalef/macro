@@ -420,13 +420,22 @@ class MacroOrchestratorUseCase:
         return False
 
     def _process_navigation_state(self) -> bool:
-        """Direciona a patrulha e rastreamento global sob cadeado hierárquico estrito."""
+        """Direciona a patrulha e rastreamento global sob cadeado hierárquico estrito com debounce de batalha."""
         if not self._toggles.get(4, True):
             return False
 
         battle_bbox = self._bboxes.get(5)
-        if battle_bbox and self._battle_scanner.is_battle_active(battle_bbox):
-            return False
+        if battle_bbox:
+            if self._battle_scanner.is_battle_active(battle_bbox):
+                return False
+
+            self._await_target_transition_latency()
+
+            if self._battle_scanner.is_battle_active(battle_bbox):
+                logging.info(
+                    "[CAVEBOT] Falso positivo de fim de batalha evitado. Troca de alvo em andamento."
+                )
+                return False
 
         bbox = self._bboxes.get(4)
         if not bbox:
