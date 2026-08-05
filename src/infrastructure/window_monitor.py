@@ -29,3 +29,23 @@ class PyGetWindowMonitor(IWindowMonitor):
     def get_active_window_titles(self) -> List[str]:
         """Lista os títulos das janelas abertas atualmente no desktop."""
         return [w.title for w in gw.getAllWindows() if w.title]
+
+    def get_window_rect(self, title: str) -> tuple[int, int, int, int] | None:
+        """
+        Recupera as coordenadas absolutas (x, y, largura, altura) da janela alvo.
+        Necessário para o cálculo de translação vetorial do bot caso a janela seja movida.
+        """
+        import pygetwindow as gw
+
+        if not title:
+            return None
+
+        try:
+            windows = gw.getWindowsWithTitle(title)
+            if windows:
+                win = windows[0]
+                return (win.left, win.top, win.width, win.height)
+        except Exception:
+            pass
+
+        return None

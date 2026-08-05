@@ -76,6 +76,7 @@ class HumanizedHIDController(IHIDController):
         pyautogui.MINIMUM_DURATION = 0.01
         pyautogui.MINIMUM_SLEEP = 0.01
         pyautogui.PAUSE = 0.0
+        pyautogui.FAILSAFE = False
 
     def click_and_restore(self, x: int, y: int, click_count: int, area_id: int) -> None:
         """Desloca o cursor de forma curva, efetua estritamente um único clique primário biológico e restaura a origem."""

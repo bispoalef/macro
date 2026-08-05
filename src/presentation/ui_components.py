@@ -45,16 +45,22 @@ class ToolTip:
 
 
 class FloatingBubble(ctk.CTkToplevel):
+    """Representação minimizada da interface na forma de uma bolha flutuante (Overlay)."""
+
     def __init__(
         self,
         master: ctk.CTk,
         logo_img: Optional[ctk.CTkImage],
         window_monitor,
         target_getter: Callable[[], str],
+        orchestrator,
     ) -> None:
         super().__init__(master)
         self.overrideredirect(True)
-        self.geometry("90x90+100+100")
+
+        saved_pos = getattr(master, "_bubble_position", "+100+100")
+        self.geometry(f"90x90{saved_pos}")
+
         self.attributes("-topmost", True)
 
         transparent_key = "#000001"
@@ -71,26 +77,43 @@ class FloatingBubble(ctk.CTkToplevel):
         self._safe_image = logo_img
         self._window_monitor = window_monitor
         self._target_getter = target_getter
+        self._orchestrator = orchestrator
+
+        # Moldura circular que atuará como o indicador visual (Aura/Borda)
+        self._border_frame = ctk.CTkFrame(
+            self,
+            width=90,
+            height=90,
+            corner_radius=45,  # Círculo perfeito
+            fg_color=transparent_key,
+            bg_color=transparent_key,
+            border_width=3,
+            border_color="#FF4C4C",  # Inicia vermelho (pausado)
+        )
+        self._border_frame.pack(expand=True, fill="both")
+        self._border_frame.pack_propagate(False)
 
         self._label = ctk.CTkLabel(
-            self,
+            self._border_frame,
             text="🤖" if not logo_img else "",
             image=self._safe_image,
             fg_color=transparent_key,
             bg_color=transparent_key,
-            width=90,
-            height=90,
         )
-        self._label.pack(expand=True, fill="both")
-        ToolTip(self._label, "Clique para restaurar.\nArraste para mover.")
+        # O FIX ESTÁ AQUI: padx e pady impedem que a imagem seja desenhada por cima da borda
+        self._label.pack(expand=True, fill="both", padx=6, pady=6)
 
-        self._label.bind("<ButtonPress-1>", self._start_move)
-        self._label.bind("<B1-Motion>", self._do_move)
-        self._label.bind("<ButtonRelease-1>", self._on_release)
+        ToolTip(self._border_frame, "Clique para restaurar.\nArraste para mover.")
+
+        for widget in (self._label, self._border_frame):
+            widget.bind("<ButtonPress-1>", self._start_move)
+            widget.bind("<B1-Motion>", self._do_move)
+            widget.bind("<ButtonRelease-1>", self._on_release)
 
         self._check_visibility()
 
     def _check_visibility(self) -> None:
+        """Loop de background da UI. Controla a visibilidade baseada no foco e atualiza a cor de status."""
         target = self._target_getter()
         is_focused = target and self._window_monitor.is_target_focused(target)
 
@@ -100,6 +123,13 @@ class FloatingBubble(ctk.CTkToplevel):
         elif not is_focused and self._is_visible:
             self.withdraw()
             self._is_visible = False
+
+        if self._is_visible and self._orchestrator:
+            is_paused = getattr(self._orchestrator, "_is_paused", True)
+            new_color = "#FF4C4C" if is_paused else "#2ECC71"
+
+            if self._border_frame.cget("border_color") != new_color:
+                self._border_frame.configure(border_color=new_color)
 
         self.after(500, self._check_visibility)
 
@@ -123,6 +153,9 @@ class FloatingBubble(ctk.CTkToplevel):
     def _on_release(self, event) -> None:
         if not self._is_dragging:
             self._restore()
+        else:
+            if hasattr(self.master, "_bubble_position"):
+                self.master._bubble_position = f"+{self.winfo_x()}+{self.winfo_y()}"
         self._is_dragging = False
 
     def _restore(self) -> None:
@@ -346,6 +379,8 @@ class SpellManagerOverlay(ctk.CTkToplevel):
 
 
 class AppUI(ctk.CTk):
+    """Interface gráfica principal baseada em CustomTkinter com persistência de estado e atalhos globais."""
+
     def __init__(
         self,
         window_monitor,
@@ -353,11 +388,14 @@ class AppUI(ctk.CTk):
         logo_path: Optional[str] = None,
     ) -> None:
         super().__init__()
-        self.title("CleanBot Overlay")
+        self.title("CleanBot Studio")
         self.geometry("380x780")
         self.resizable(False, False)
         self.attributes("-topmost", True)
         self.attributes("-alpha", 0.95)
+
+        # Estado de memória para a posição da bolha flutuante
+        self._bubble_position = "+100+100"
 
         self.configure(fg_color="#1E1E1E")
         self._window_monitor = window_monitor
@@ -423,9 +461,10 @@ class AppUI(ctk.CTk):
             font=("Arial", 16, "bold"),
         )
         self._status_label.pack(pady=2)
+
         ctk.CTkLabel(
             self,
-            text="Atalho Global: [ ESPAÇO ]",
+            text="Atalho Global: [ CTRL + ESPAÇO ]",
             text_color="#888888",
             font=("Arial", 11),
         ).pack(pady=(0, 5))
@@ -519,15 +558,19 @@ class AppUI(ctk.CTk):
             command=self._save_config,
         ).pack(side="left", expand=True, padx=5)
 
-        keyboard.on_press_key(
-            "space", lambda _: self._orchestrator.toggle_pause_state()
+        keyboard.add_hotkey(
+            "ctrl+space", lambda: self._orchestrator.toggle_pause_state()
         )
         self._orchestrator.start_background_task()
 
     def _minimize_to_bubble(self) -> None:
         self.withdraw()
         FloatingBubble(
-            self, self._logo_img, self._window_monitor, self._window_selector.get
+            self,
+            self._logo_img,
+            self._window_monitor,
+            self._window_selector.get,
+            self._orchestrator,  # Passando o orquestrador para a bolha
         )
 
     def _build_module_row(self, parent, text, area_id, tooltip_text) -> ctk.CTkButton:

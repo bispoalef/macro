@@ -211,6 +211,14 @@ class MacroOrchestratorUseCase:
         self._total_clicks = 0
         self._last_walk_time = 0.0
 
+    def set_anti_slowness_hotkey(self, hotkey: str) -> None:
+        """Define e armazena a tecla de atalho para curar lentidão/paralisia."""
+        self._anti_slowness_hotkey = hotkey
+
+    def get_anti_slowness_hotkey(self) -> str:
+        """Recupera a tecla de atalho definida para curar lentidão."""
+        return getattr(self, "_anti_slowness_hotkey", "")
+
     def _execute_cavebot_navigation(
         self, window_rect: Tuple[int, int, int, int]
     ) -> None:
@@ -301,18 +309,47 @@ class MacroOrchestratorUseCase:
         return loaded_areas
 
     def _monitor_loop(self) -> None:
-        """Loop infinito de verificação de barramento e estado subjacente do SO."""
+        """Loop infinito de verificação de barramento, estado subjacente do SO e rastreamento de janela."""
+        last_window_rect = None
+
         while self._is_running:
+            target_title = self._target_title_getter()
+            current_rect = self._window_monitor.get_window_rect(target_title)
+
+            if current_rect and last_window_rect and current_rect != last_window_rect:
+                self._shift_bboxes_on_window_move(last_window_rect, current_rect)
+            last_window_rect = current_rect
+
             if self._is_paused:
                 self._state = AutomatonState.STANDBY
                 time.sleep(0.5)
                 continue
 
-            target_title = self._target_title_getter()
             if self._window_monitor.is_target_focused(target_title):
                 self._execute_fsm_cycle()
 
             time.sleep(0.3)
+
+    def _shift_bboxes_on_window_move(
+        self, old_rect: Tuple[int, int, int, int], new_rect: Tuple[int, int, int, int]
+    ) -> None:
+        """Calcula o deslocamento (delta) da janela do jogo e ajusta todas as áreas mapeadas automaticamente."""
+        dx = new_rect[0] - old_rect[0]
+        dy = new_rect[1] - old_rect[1]
+
+        if dx == 0 and dy == 0:
+            return
+
+        logging.info(
+            f"[ORQUESTRADOR] Janela movida (dx:{dx}, dy:{dy}). Reajustando áreas e salvando perfil..."
+        )
+
+        for area_id, bbox in self._bboxes.items():
+            if bbox:
+                x1, y1, x2, y2 = bbox.bounds
+                self._bboxes[area_id] = BoundingBox(x1 + dx, y1 + dy, x2 + dx, y2 + dy)
+
+        self.save_state()
 
     def execute_cycle(self) -> None:
         """Executa um ciclo completo de automação com validação de estado (debounce) para transição de alvos."""
